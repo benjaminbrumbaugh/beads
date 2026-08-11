@@ -171,6 +171,12 @@ func (e *AlreadyIdentifiedError) Unwrap() error { return ErrAlreadyIdentified }
 // precondition from other errors.
 var ErrVersionMismatch = errors.New("version mismatch")
 
+// ErrNotReady is returned when a guarded update requires an issue to remain
+// ready: open, unassigned, unblocked, and not deferred into the future.
+// Callers can use errors.Is to distinguish a readiness race from a version
+// mismatch; neither condition writes the issue.
+var ErrNotReady = errors.New("not ready")
+
 // ErrStatusMismatch is returned by UpdateIssueChecked given an ExpectedStatus
 // that no longer matches the issue's current status. The caller's view of the
 // issue was stale; the issue is left untouched. The assignee analog is

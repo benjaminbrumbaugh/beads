@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/steveyegge/beads/internal/storage"
 )
@@ -54,6 +55,31 @@ func CheckExpectedFieldsInTx(ctx context.Context, tx DBTX, id string, expectedAs
 	}
 	if expectedStatus != nil && status != *expectedStatus {
 		return fmt.Errorf("%w: %s has status %q, expected %q", storage.ErrStatusMismatch, id, status, *expectedStatus)
+	}
+	return nil
+}
+
+// CheckReadyInTx verifies the ready-work predicate in the caller's mutation
+// transaction. It routes to the active issue plane and therefore closes the
+// read-then-write window for a guarded admission update.
+//
+//nolint:gosec // G201: table name comes from WispTableRouting (hardcoded constants)
+func CheckReadyInTx(ctx context.Context, tx DBTX, id string) error {
+	isWisp := IsActiveWispInTx(ctx, tx, id)
+	issueTable, _, _, _ := WispTableRouting(isWisp)
+	var ready int
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(`
+		SELECT COUNT(*) FROM %s
+		WHERE id = ? AND status = 'open'
+		  AND COALESCE(assignee, '') = ''
+		  AND COALESCE(is_blocked, FALSE) = FALSE
+		  AND (defer_until IS NULL OR defer_until <= ?)
+	`, issueTable), id, time.Now().UTC()).Scan(&ready)
+	if err != nil {
+		return fmt.Errorf("checking ready state for %s: %w", id, err)
+	}
+	if ready != 1 {
+		return fmt.Errorf("%w: issue %s", storage.ErrNotReady, id)
 	}
 	return nil
 }

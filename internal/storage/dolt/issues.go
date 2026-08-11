@@ -279,6 +279,11 @@ func (s *DoltStore) updateIssueChecked(ctx context.Context, id string, updates m
 			if err := issueops.CheckExpectedFieldsInTx(ctx, tx, id, opts.ExpectedAssignee, opts.ExpectedStatus); err != nil {
 				return err
 			}
+			if opts.RequireReady {
+				if err := issueops.CheckReadyInTx(ctx, tx, id); err != nil {
+					return err
+				}
+			}
 			return s.demoteToWispInTx(ctx, tx, id, updates, actor)
 		})
 	}
@@ -300,6 +305,11 @@ func (s *DoltStore) updateIssueChecked(ctx context.Context, id string, updates m
 			}
 			if err := issueops.CheckExpectedFieldsInTx(ctx, tx, id, opts.ExpectedAssignee, opts.ExpectedStatus); err != nil {
 				return err
+			}
+			if opts.RequireReady {
+				if err := issueops.CheckReadyInTx(ctx, tx, id); err != nil {
+					return err
+				}
 			}
 			result, err := issueops.UpdateIssueInTx(ctx, tx, id, updates, actor)
 			if err != nil {

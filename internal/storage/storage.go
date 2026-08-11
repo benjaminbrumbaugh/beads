@@ -35,6 +35,7 @@ var (
 	ErrAlreadyExists     = issueops.ErrAlreadyExists
 	ErrAlreadyIdentified = issueops.ErrAlreadyIdentified
 	ErrVersionMismatch   = issueops.ErrVersionMismatch
+	ErrNotReady          = issueops.ErrNotReady
 	ErrStatusMismatch    = issueops.ErrStatusMismatch
 )
 
@@ -592,6 +593,13 @@ type UpdateIssueOptions struct {
 	// nil disables the check. A pointer so nil is distinct from requiring a
 	// legacy version of 0.
 	ExpectedVersion *int64
+
+	// RequireReady adds a readiness predicate to the guarded update. The issue
+	// must still be open, unassigned, unblocked, and not deferred into the
+	// future; otherwise the update atomically refuses with ErrNotReady. The
+	// readiness read and write share one transaction, so a concurrent update is
+	// retried and re-checked rather than widening a read-then-write window.
+	RequireReady bool
 
 	// ExpectedAssignee and ExpectedStatus are semantic-field compare-and-swap
 	// guards (bd-wsqvw, `bd update --if-assignee/--if-status`): when non-nil,

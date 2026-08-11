@@ -230,6 +230,11 @@ func (s *DoltStore) updateWispChecked(ctx context.Context, id string, updates ma
 	if err := issueops.CheckExpectedFieldsInTx(ctx, tx, id, opts.ExpectedAssignee, opts.ExpectedStatus); err != nil {
 		return err
 	}
+	if opts.RequireReady {
+		if err := issueops.CheckReadyInTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
 	if _, err := issueops.UpdateIssueInTx(ctx, tx, id, updates, actor); err != nil {
 		return err
 	}

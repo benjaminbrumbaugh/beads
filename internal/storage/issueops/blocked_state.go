@@ -116,6 +116,9 @@ func RecomputeIsBlockedInTxWithResult(
 	if len(issueIDs) == 0 && len(wispIDs) == 0 {
 		return result, nil
 	}
+	if err := CoordinateBlockedTargetsInTx(ctx, tx, issueIDs, wispIDs); err != nil {
+		return result, err
+	}
 	before, err := captureBlockedJournalSnapshot(ctx, tx, issueIDs, wispIDs)
 	if err != nil {
 		return result, err
@@ -146,6 +149,9 @@ func RecomputeIsBlockedInTxWithResult(
 func MarkIsBlockedInTx(ctx context.Context, tx DBTX, issueIDs, wispIDs []string) error {
 	if len(issueIDs) == 0 && len(wispIDs) == 0 {
 		return nil
+	}
+	if err := CoordinateBlockedTargetsInTx(ctx, tx, issueIDs, wispIDs); err != nil {
+		return err
 	}
 	before, err := captureBlockedJournalSnapshot(ctx, tx, issueIDs, wispIDs)
 	if err != nil {

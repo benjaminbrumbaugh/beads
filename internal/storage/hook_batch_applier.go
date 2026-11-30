@@ -61,6 +61,33 @@ func (o *hookBatchApplier) ApplyBatch(ctx context.Context, request issueops.Appl
 	if err != nil {
 		return result, err
 	}
+	o.complete(ctx, result)
+	return result, nil
+}
+
+var _ issueops.ReadyUpdateApplier = (*hookBatchApplier)(nil)
+
+func (o *hookBatchApplier) ApplyReadyUpdate(ctx context.Context, request issueops.ReadyUpdateRequest) (issueops.ApplyBatchResult, error) {
+	result, err := issueops.ApplyReadyUpdate(ctx, o.inner, request)
+	if err != nil {
+		return result, err
+	}
+	o.complete(ctx, result)
+	return result, nil
+}
+
+var _ issueops.SelectiveCloseApplier = (*hookBatchApplier)(nil)
+
+func (o *hookBatchApplier) ApplySelectiveClose(ctx context.Context, request issueops.SelectiveCloseRequest) (issueops.ApplyBatchResult, error) {
+	result, err := issueops.ApplySelectiveClose(ctx, o.inner, request)
+	if err != nil {
+		return result, err
+	}
+	o.complete(ctx, result)
+	return result, nil
+}
+
+func (o *hookBatchApplier) complete(ctx context.Context, result issueops.ApplyBatchResult) {
 	created := make(map[string]struct{}, len(result.Items))
 	for _, item := range result.Items {
 		if !item.Changed {
@@ -90,5 +117,4 @@ func (o *hookBatchApplier) ApplyBatch(ctx context.Context, request issueops.Appl
 		fired[item.IssueID] = struct{}{}
 		o.hooks.CompleteIssueOperationDependency(ctx, item.IssueID)
 	}
-	return result, nil
 }

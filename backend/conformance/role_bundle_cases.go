@@ -13,6 +13,14 @@ import "testing"
 // simply stop being part of what an external backend is held to, which is the
 // suite-level shape of a test that cannot fail.
 var roleContractCases = []roleContract{
+	roleCases("SelectiveClose", "BatchApplier() with SelectiveCloseApplier", oncePerRole,
+		func(b RoleContractBundle) func(t *testing.T) *SelectiveCloseFixture { return b.SelectiveClose },
+		RunSelectiveClosePreservesBlockersButAllowsOpenChildren,
+	),
+	roleCases("ReadyUpdate", "BatchApplier() with ReadyUpdateApplier", oncePerRole,
+		func(b RoleContractBundle) func(t *testing.T) *ReadyUpdateFixture { return b.ReadyUpdate },
+		RunReadyUpdateRefusesUnreadyAndStaleWithoutClaiming,
+	),
 	roleCases("BatchApply", "BatchApplier()", oncePerRole,
 		func(b RoleContractBundle) func(t *testing.T) *BatchApplyFixture { return b.BatchApply },
 		RunBatchApplyAppliesEveryItemInDeclarationOrder,

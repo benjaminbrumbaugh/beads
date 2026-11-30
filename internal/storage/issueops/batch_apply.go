@@ -58,6 +58,11 @@ import (
 // knows what to do with that; see BatchApplyWrite for why those are two facts
 // rather than one.
 func ApplyBatchInTx(ctx context.Context, tx *sql.Tx, plan storage.ApplyBatchPlan) (publicops.ApplyBatchResult, BatchApplyWrite, error) {
+	if plan.ReadyUpdate != nil {
+		if err := AdmitReadyUpdateInTx(ctx, tx, *plan.ReadyUpdate); err != nil {
+			return publicops.ApplyBatchResult{}, BatchApplyWrite{}, err
+		}
+	}
 	run := &applyBatchRun{
 		plan:   plan,
 		keys:   make(map[string]string, len(plan.KeyIndex)),
@@ -303,14 +308,14 @@ func (r *applyBatchRun) applyClose(ctx context.Context, tx *sql.Tx, index int, i
 	if err != nil {
 		return err
 	}
-	closed, tables, err := ExecuteClose(ctx, tx, publicops.CloseRequest{
+	closed, tables, err := executeClose(ctx, tx, publicops.CloseRequest{
 		Actor:           r.plan.Actor,
 		IssueID:         id,
 		Reason:          item.Reason,
 		Session:         item.Session,
 		Force:           item.Force,
 		ExpectedVersion: item.ExpectedVersion,
-	})
+	}, r.plan.AllowOpenChildren)
 	if err != nil {
 		return &publicops.ItemError{Index: index, Kind: publicops.ItemClose, Key: item.Target.Key, IssueID: id, Err: err}
 	}

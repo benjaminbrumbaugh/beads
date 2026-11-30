@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"sort"
 	"strconv"
 )
 
@@ -17,11 +18,35 @@ const (
 
 // touchDependencyCoordinationInTx rewrites the coordination cells for both
 // dependency tables in a fixed order. Writers that need a stable view of an
-// issue's incoming parent-child edges use these cells to make concurrent Dolt
-// transactions conflict rather than cell-merge.
+// issue's incoming parent-child edges or its close blocker predicate use these
+// cells to make concurrent Dolt transactions conflict rather than cell-merge.
 func touchDependencyCoordinationInTx(ctx context.Context, tx DBTX, parentID string) error {
 	for _, tier := range [2]string{dependencyCoordinationDurableTier, dependencyCoordinationEphemeralTier} {
 		if err := TouchDependencyCoordinationTableInTx(ctx, tx, parentID, tier); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CoordinateBlockedTargetsInTx joins blocked-state writers to checked closes.
+// Callers supply their existing mutation/affected set; this adds no graph scan.
+// Both tiers match the close's cells. Rewriting even an unchanged blocked flag
+// is necessary: a concurrent close changes status, not the dependency cells.
+func CoordinateBlockedTargetsInTx(ctx context.Context, tx DBTX, issueIDs, wispIDs []string) error {
+	seen := make(map[string]bool, len(issueIDs)+len(wispIDs))
+	for _, ids := range [][]string{issueIDs, wispIDs} {
+		for _, id := range ids {
+			seen[id] = true
+		}
+	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if err := touchDependencyCoordinationInTx(ctx, tx, id); err != nil {
 			return err
 		}
 	}

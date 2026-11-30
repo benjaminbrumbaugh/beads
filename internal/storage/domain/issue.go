@@ -114,6 +114,40 @@ type IssueSQLRepository interface {
 	WakeExpiredDefers(ctx context.Context) (issues, wisps int, err error)
 }
 
+// ReadyUpdateFunc admits the fixed operation inside this unit of work.
+// Accessors must discover repository support before reading any issue data.
+type ReadyUpdateFunc func(context.Context, publicops.ReadyUpdateRequest) error
+
+type ReadyUpdateUseCase interface {
+	ReadyUpdate() (ReadyUpdateFunc, error)
+}
+
+type ReadyUpdateRepository interface {
+	AdmitReadyUpdate(context.Context, publicops.ReadyUpdateRequest) error
+}
+
+func (u *issueUseCaseImpl) ReadyUpdate() (ReadyUpdateFunc, error) {
+	repo, ok := u.issueRepo.(ReadyUpdateRepository)
+	if !ok {
+		return nil, &publicops.ErrUnsupported{Op: "ApplyReadyUpdate", Backend: "IssueSQLRepository"}
+	}
+	return repo.AdmitReadyUpdate, nil
+}
+
+// SelectiveCloseFunc is the fixed selective operation's close half. The final
+// bool routes the snapshot to the wisp plane, not a policy bypass.
+type SelectiveCloseFunc func(context.Context, string, CloseIssueParams, string, bool) (CloseIssueResult, error)
+
+// SelectiveCloseUseCase checks the repository's support before batch mutation.
+// It is optional: old IssueUseCase/IssueSQLRepository implementations are intact.
+type SelectiveCloseUseCase interface {
+	SelectiveClose() (SelectiveCloseFunc, error)
+}
+
+type SelectiveCloseRepository interface {
+	CloseAllowOpenChildren(context.Context, string, CloseRowParams, string) (CloseRowResult, error)
+}
+
 type CloseRowParams struct {
 	Reason  string
 	Session string
@@ -1671,6 +1705,29 @@ func (u *issueUseCaseImpl) CloseIssue(ctx context.Context, id string, params Clo
 
 func (u *issueUseCaseImpl) CloseWisp(ctx context.Context, id string, params CloseIssueParams, actor string) (CloseIssueResult, error) {
 	return u.close(ctx, id, params, actor, true)
+}
+
+// SelectiveClose acknowledges only a repository implementing the guarded
+// close half. No fallback to the legacy unchecked or forced close is safe.
+func (u *issueUseCaseImpl) SelectiveClose() (SelectiveCloseFunc, error) {
+	repo, ok := u.issueRepo.(SelectiveCloseRepository)
+	if !ok {
+		return nil, &storage.ErrUnsupported{Op: "ApplySelectiveClose", Backend: "IssueSQLRepository"}
+	}
+	return func(ctx context.Context, id string, params CloseIssueParams, actor string, useWisp bool) (CloseIssueResult, error) {
+		if id == "" || actor == "" {
+			return CloseIssueResult{}, fmt.Errorf("%w: close requires actor and issue ID", storage.ErrValidation)
+		}
+		row, err := repo.CloseAllowOpenChildren(ctx, id, CloseRowParams{Reason: params.Reason, Session: params.Session}, actor)
+		if err != nil {
+			return CloseIssueResult{}, err
+		}
+		issue, err := u.issueRepo.Get(ctx, id, IssueTableOpts{UseWispsTable: row.IsWisp || useWisp})
+		if err != nil {
+			return CloseIssueResult{}, err
+		}
+		return CloseIssueResult{Issue: issue, Closed: !row.AlreadyClosed, OpenChildren: row.OpenChildren}, nil
+	}, nil
 }
 
 // CloseIssueChecked closes an issue through the shared guarded close path.

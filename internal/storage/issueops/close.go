@@ -65,6 +65,16 @@ func CloseIssueWithoutEventInTx(ctx context.Context, tx DBTX, id string, reason,
 // label, dependency, rename, or is_blocked writes that leave row_lock untouched
 // (see the freshRowLock invariant in lease.go).
 func CloseIssueCheckedInTx(ctx context.Context, tx DBTX, id, reason, actor, session string, force bool, expectedVersion *int64) (*CloseResult, error) {
+	return closeIssueCheckedInTx(ctx, tx, id, reason, actor, session, force, false, expectedVersion)
+}
+
+// CloseIssueAllowOpenChildrenInTx is the selective operation's close half. It
+// retains the blocker predicate, savepoint discipline and event path.
+func CloseIssueAllowOpenChildrenInTx(ctx context.Context, tx DBTX, id, reason, actor, session string) (*CloseResult, error) {
+	return closeIssueCheckedInTx(ctx, tx, id, reason, actor, session, false, true, nil)
+}
+
+func closeIssueCheckedInTx(ctx context.Context, tx DBTX, id, reason, actor, session string, force, allowOpenChildren bool, expectedVersion *int64) (*CloseResult, error) {
 	if expectedVersion != nil {
 		if err := CheckVersionInTx(ctx, tx, id, *expectedVersion); err != nil {
 			return nil, err
@@ -83,13 +93,13 @@ func CloseIssueCheckedInTx(ctx context.Context, tx DBTX, id, reason, actor, sess
 	// statements cannot retain a savepoint. The shared UOW uses a pinned
 	// *sql.Conn after START TRANSACTION, while embedded callers use *sql.Tx.
 	if !closeCheckedSavepointEligible(tx) {
-		return closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, closed, targetColumn)
+		return closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, allowOpenChildren, closed, targetColumn)
 	}
 	savepoint, err := createCloseCheckedSavepoint(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	result, scopedErr := closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, closed, targetColumn)
+	result, scopedErr := closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, allowOpenChildren, closed, targetColumn)
 	if scopedErr != nil {
 		if cleanupErr := rollbackAndReleaseCloseCheckedSavepoint(ctx, tx, savepoint); cleanupErr != nil {
 			return nil, fmt.Errorf("discard checked close savepoint after %v: %w", scopedErr, cleanupErr)
@@ -114,8 +124,8 @@ func closeCheckedSavepointEligible(tx DBTX) bool {
 	}
 }
 
-func closeIssueCheckedAfterSavepoint(ctx context.Context, tx DBTX, id, reason, actor, session string, force, closed bool, targetColumn string) (*CloseResult, error) {
-	openChildren, err := enforceClosePolicyForTargetInTx(ctx, tx, id, targetColumn, force, closed)
+func closeIssueCheckedAfterSavepoint(ctx context.Context, tx DBTX, id, reason, actor, session string, force, allowOpenChildren, closed bool, targetColumn string) (*CloseResult, error) {
+	openChildren, err := enforceClosePolicyWithChildrenInTx(ctx, tx, id, targetColumn, force, allowOpenChildren, closed)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +146,10 @@ func closeIssueCheckedAfterSavepoint(ctx context.Context, tx DBTX, id, reason, a
 // closed is the target's pre-write closed state and targetColumn its dependency
 // routing, both read by the caller from the same transaction.
 func enforceClosePolicyForTargetInTx(ctx context.Context, tx DBTX, id, targetColumn string, force, closed bool) (int, error) {
+	return enforceClosePolicyWithChildrenInTx(ctx, tx, id, targetColumn, force, false, closed)
+}
+
+func enforceClosePolicyWithChildrenInTx(ctx context.Context, tx DBTX, id, targetColumn string, force, allowOpenChildren, closed bool) (int, error) {
 	// This write precedes every child-count policy branch, including Force and
 	// idempotent closes. A concurrent new parent-child edge writes its own tier
 	// cell, while a close writes both tiers, so Dolt cannot merge a stale count
@@ -147,7 +161,7 @@ func enforceClosePolicyForTargetInTx(ctx context.Context, tx DBTX, id, targetCol
 	if err != nil {
 		return 0, err
 	}
-	if !force && openChildren > 0 {
+	if !force && !allowOpenChildren && openChildren > 0 {
 		return 0, &storage.CloseOpenChildrenError{IssueID: id, OpenChildren: openChildren}
 	}
 	if !force && !closed {

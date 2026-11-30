@@ -41,6 +41,10 @@ import (
 // already snapshots its own request at entry — so the ID an implementation
 // assigns still lands on the result and not on the caller's issue.
 type ApplyBatchPlan struct {
+	// ReadyUpdate is populated only by the fixed optional operation.
+	ReadyUpdate *issueops.ReadyUpdateRequest
+	// AllowOpenChildren is set only by PlanSelectiveClose, never by the old wire.
+	AllowOpenChildren bool
 	// Actor, Provenance, ForceIDPrefix and SkipPerEdgeCycleCheck are the
 	// request's, checked.
 	Actor                 string
@@ -55,6 +59,34 @@ type ApplyBatchPlan struct {
 	// body resolves refs through it and the wire half reports an unknown key
 	// from it, so the two cannot disagree about what a key means.
 	KeyIndex map[string]int
+}
+
+// PlanReadyUpdate reuses the existing single-update request validation.
+func PlanReadyUpdate(in issueops.ReadyUpdateRequest) (ApplyBatchPlan, error) {
+	plan, err := PlanApplyBatch(issueops.ApplyBatchRequest{Actor: in.Actor, Items: []issueops.ApplyItem{
+		{Kind: issueops.ItemUpdate, Update: &issueops.UpdateItem{Target: issueops.Ref{ID: in.IssueID}, ExpectedVersion: &in.ExpectedVersion, Patch: in.Patch}},
+	}})
+	if err != nil {
+		return ApplyBatchPlan{}, err
+	}
+	in.ExcludeTypes = append([]string(nil), in.ExcludeTypes...)
+	in.ExcludeLabels = append([]string(nil), in.ExcludeLabels...)
+	plan.ReadyUpdate = &in
+	return plan, nil
+}
+
+// PlanSelectiveClose fixes the operation to one versioned metadata update and
+// one unforced close of the same exact ID. It exposes no arbitrary batch policy.
+func PlanSelectiveClose(in issueops.SelectiveCloseRequest) (ApplyBatchPlan, error) {
+	plan, err := PlanApplyBatch(issueops.ApplyBatchRequest{Actor: in.Actor, Items: []issueops.ApplyItem{
+		{Kind: issueops.ItemUpdate, Update: &issueops.UpdateItem{Target: issueops.Ref{ID: in.IssueID}, ExpectedVersion: &in.ExpectedVersion, Patch: issueops.IssuePatch{Metadata: in.Metadata}}},
+		{Kind: issueops.ItemClose, Close: &issueops.CloseItem{Target: issueops.Ref{ID: in.IssueID}, Reason: in.Reason, Session: in.Session}},
+	}})
+	if err != nil {
+		return ApplyBatchPlan{}, err
+	}
+	plan.AllowOpenChildren = true
+	return plan, nil
 }
 
 // PlanApplyBatch validates an apply-batch request and normalizes its waits-for

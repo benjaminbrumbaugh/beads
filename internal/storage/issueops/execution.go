@@ -279,11 +279,15 @@ func claimAdvancedTheRow(claimed *ClaimResult, actor string) bool {
 
 // ExecuteClose applies a guarded close in tx and reports durable tables changed.
 func ExecuteClose(ctx context.Context, tx *sql.Tx, request publicops.CloseRequest) (publicops.CloseResult, ChangedTables, error) {
+	return executeClose(ctx, tx, request, false)
+}
+
+func executeClose(ctx context.Context, tx *sql.Tx, request publicops.CloseRequest, allowOpenChildren bool) (publicops.CloseResult, ChangedTables, error) {
 	attempt := CloneCloseRequest(request)
 	if attempt.Actor == "" || attempt.IssueID == "" {
 		return publicops.CloseResult{}, nil, fmt.Errorf("%w: close requires actor and issue ID", storage.ErrValidation)
 	}
-	closed, err := CloseIssueCheckedInTx(ctx, tx, attempt.IssueID, attempt.Reason, attempt.Actor, attempt.Session, attempt.Force, attempt.ExpectedVersion)
+	closed, err := closeIssueCheckedInTx(ctx, tx, attempt.IssueID, attempt.Reason, attempt.Actor, attempt.Session, attempt.Force, allowOpenChildren, attempt.ExpectedVersion)
 	if err != nil {
 		return publicops.CloseResult{}, nil, err
 	}

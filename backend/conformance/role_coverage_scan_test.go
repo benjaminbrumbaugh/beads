@@ -79,8 +79,8 @@ func repoRoot() (string, error) {
 //
 // Anything it cannot classify is REFUSED rather than skipped, because a skip is
 // a silently smaller census, which is the failure mode the gate is built to
-// end. That covers an embedded interface, whose method set this parse cannot
-// resolve, and an exported alias that turns out to name an interface: a
+// end. Local embedded interfaces are resolved below; unknown embeddings remain
+// refused, as does an exported alias that turns out to name an interface: a
 // `type Reader = roles.Reader` compat shim would otherwise delete the role from
 // the census while reading as an ordinary alias. Aliases to non-interfaces are
 // ordinary and pass; the fourteen in issueops today all name structs and
@@ -113,26 +113,64 @@ func parseFacadeInterfaces(root, dir, qualifier string) (map[string][]string, er
 						}
 						continue
 					}
-					it, ok := ts.Type.(*ast.InterfaceType)
-					if !ok {
+					if _, ok := ts.Type.(*ast.InterfaceType); !ok {
 						continue
 					}
-					methods := []string{}
-					for _, field := range it.Methods.List {
-						if len(field.Names) == 0 {
-							return nil, fmt.Errorf("%s embeds an interface; this census cannot resolve embedded method sets", name)
-						}
-						for _, m := range field.Names {
-							methods = append(methods, m.Name)
-						}
+					methods := map[string]bool{}
+					if err := collectLocalInterfaceMethods(pkg, ts.Name.Name, map[string]bool{}, methods); err != nil {
+						return nil, fmt.Errorf("%s: %w", name, err)
 					}
-					sort.Strings(methods)
-					roles[name] = methods
+					roles[name] = sortedKeys(methods)
 				}
 			}
 		}
 	}
 	return roles, nil
+}
+
+// collectLocalInterfaceMethods resolves only local, directly declared interfaces.
+// Aliases, external types, constraints and cycles remain fail-closed. The active
+// path detects cycles without rejecting diamonds; the set deduplicates methods.
+func collectLocalInterfaceMethods(pkg *ast.Package, name string, active, methods map[string]bool) error {
+	if active[name] {
+		return fmt.Errorf("cyclic embedded interface %s", name)
+	}
+	active[name] = true
+	defer delete(active, name)
+	for _, file := range pkg.Files {
+		for _, decl := range file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				ts := spec.(*ast.TypeSpec)
+				if ts.Name.Name != name {
+					continue
+				}
+				it, ok := ts.Type.(*ast.InterfaceType)
+				if !ok || ts.Assign.IsValid() {
+					return fmt.Errorf("embedded %s is not a directly declared interface", name)
+				}
+				for _, field := range it.Methods.List {
+					if len(field.Names) == 0 {
+						embedded, ok := field.Type.(*ast.Ident)
+						if !ok {
+							return fmt.Errorf("%s has an unresolvable embedded interface", name)
+						}
+						if err := collectLocalInterfaceMethods(pkg, embedded.Name, active, methods); err != nil {
+							return err
+						}
+					}
+					for _, method := range field.Names {
+						methods[method.Name] = true
+					}
+				}
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("unknown embedded interface %s", name)
 }
 
 // refuseInterfaceAlias fails when an exported alias names an interface, or when
@@ -793,20 +831,64 @@ func RunLifecycleCreates(ctx context.Context, fixture LifecycleFixture) {
 // The census parser's own cases: everything it cannot classify has to be an
 // error, because the alternative is a smaller census that still reads green.
 
-func TestParseFacadeInterfacesRefusesAnEmbeddedInterface(t *testing.T) {
+func TestParseFacadeInterfacesResolvesLocalEmbeddedMethodSets(t *testing.T) {
 	dir := writeFakeContractPackage(t, `package fake
-
-type Reader interface {
-	Get()
-}
-
-type Wider interface {
-	Reader
-	List()
-}
+ type left interface { base; List() }
+ type right interface { base }
+ type Wider interface { left; right; List(); Close() }
 `)
-	if _, err := parseFacadeInterfaces(dir, dir, "fake"); err == nil {
-		t.Error("parsing an embedded interface succeeded; the census would silently count zero methods for it")
+	if err := os.WriteFile(filepath.Join(dir, "base.go"), []byte("package fake; type base interface { Get() }"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	roles, err := parseFacadeInterfaces(dir, dir, "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Close", "Get", "List"}; !reflect.DeepEqual(roles["fake.Wider"], want) {
+		t.Fatalf("Wider methods = %v, want %v", roles["fake.Wider"], want)
+	}
+	covered := map[roleMethod][]string{{Role: "fake.Wider", Method: "Close"}: {"RunClose"}}
+	if problems := auditRoleCoverage(roles, covered, nil); len(problems) != 2 ||
+		!strings.Contains(strings.Join(problems, "\n"), "fake.Wider.Get has no contract case") ||
+		!strings.Contains(strings.Join(problems, "\n"), "fake.Wider.List has no contract case") {
+		t.Fatalf("uncovered promoted methods must still fail: %v", problems)
+	}
+}
+
+func TestParseFacadeInterfacesRefusesUnresolvableEmbeddings(t *testing.T) {
+	for _, source := range []string{
+		"type Wider interface { Missing }",
+		"type Wider interface { Wider }",
+		"type Wider interface { inner }; type inner interface { Wider }",
+		"type row struct {}; type Wider interface { row }",
+		"type base interface { Get() }; type alias = base; type Wider interface { alias }",
+		"import \"example.com/roles\"; type Wider interface { roles.Reader }",
+	} {
+		t.Run(source, func(t *testing.T) {
+			dir := writeFakeContractPackage(t, "package fake; "+source)
+			if _, err := parseFacadeInterfaces(dir, dir, "fake"); err == nil {
+				t.Fatal("unresolvable embedded method set was accepted")
+			}
+		})
+	}
+}
+
+func TestOptionalAtomicRoleCensusAgreesWithReflection(t *testing.T) {
+	facade, err := roleFacade()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []reflect.Type{
+		reflect.TypeOf((*issueops.SelectiveCloseApplier)(nil)).Elem(),
+		reflect.TypeOf((*issueops.ReadyUpdateApplier)(nil)).Elem(),
+	} {
+		var methods []string
+		for i := 0; i < role.NumMethod(); i++ {
+			methods = append(methods, role.Method(i).Name)
+		}
+		if parsed := facade["issueops."+role.Name()]; !reflect.DeepEqual(parsed, methods) {
+			t.Errorf("%s census = %v, reflection = %v", role, parsed, methods)
+		}
 	}
 }
 

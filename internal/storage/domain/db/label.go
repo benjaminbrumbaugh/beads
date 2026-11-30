@@ -46,6 +46,9 @@ func (r *labelSQLRepositoryImpl) Insert(ctx context.Context, issueID, label, act
 	if err := types.CheckFieldLen("label", label); err != nil {
 		return err
 	}
+	if err := issueops.CoordinateBlockedTargetsInTx(ctx, r.runner, []string{issueID}, nil); err != nil {
+		return err
+	}
 	table := pickLabelTable(opts.UseWispsTable)
 	//nolint:gosec // G201: table is one of two hardcoded constants
 	result, err := r.runner.ExecContext(ctx,
@@ -93,6 +96,9 @@ func (r *labelSQLRepositoryImpl) Delete(ctx context.Context, issueID, label, act
 	}
 	if label == "" {
 		return fmt.Errorf("db: LabelSQLRepository.Delete: label must not be empty")
+	}
+	if err := issueops.CoordinateBlockedTargetsInTx(ctx, r.runner, []string{issueID}, nil); err != nil {
+		return err
 	}
 	table := pickLabelTable(opts.UseWispsTable)
 	//nolint:gosec // G201: table is one of two hardcoded constants

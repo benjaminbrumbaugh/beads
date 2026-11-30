@@ -1095,6 +1095,10 @@ func (r *issueSQLRepositoryImpl) Close(ctx context.Context, id string, params do
 	}, nil
 }
 
+func (r *issueSQLRepositoryImpl) AdmitReadyUpdate(ctx context.Context, request publicops.ReadyUpdateRequest) error {
+	return issueops.AdmitReadyUpdateInTx(ctx, r.runner, request)
+}
+
 func (r *issueSQLRepositoryImpl) CloseAllowOpenChildren(ctx context.Context, id string, params domain.CloseRowParams, actor string) (domain.CloseRowResult, error) {
 	return r.closeChecked(ctx, id, params, actor, false, true)
 }

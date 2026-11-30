@@ -58,6 +58,11 @@ import (
 // knows what to do with that; see BatchApplyWrite for why those are two facts
 // rather than one.
 func ApplyBatchInTx(ctx context.Context, tx *sql.Tx, plan storage.ApplyBatchPlan) (publicops.ApplyBatchResult, BatchApplyWrite, error) {
+	if plan.ReadyUpdate != nil {
+		if err := AdmitReadyUpdateInTx(ctx, tx, *plan.ReadyUpdate); err != nil {
+			return publicops.ApplyBatchResult{}, BatchApplyWrite{}, err
+		}
+	}
 	run := &applyBatchRun{
 		plan:   plan,
 		keys:   make(map[string]string, len(plan.KeyIndex)),

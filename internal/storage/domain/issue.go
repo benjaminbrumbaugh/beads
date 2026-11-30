@@ -114,6 +114,26 @@ type IssueSQLRepository interface {
 	WakeExpiredDefers(ctx context.Context) (issues, wisps int, err error)
 }
 
+// ReadyUpdateFunc admits the fixed operation inside this unit of work.
+// Accessors must discover repository support before reading any issue data.
+type ReadyUpdateFunc func(context.Context, publicops.ReadyUpdateRequest) error
+
+type ReadyUpdateUseCase interface {
+	ReadyUpdate() (ReadyUpdateFunc, error)
+}
+
+type ReadyUpdateRepository interface {
+	AdmitReadyUpdate(context.Context, publicops.ReadyUpdateRequest) error
+}
+
+func (u *issueUseCaseImpl) ReadyUpdate() (ReadyUpdateFunc, error) {
+	repo, ok := u.issueRepo.(ReadyUpdateRepository)
+	if !ok {
+		return nil, &publicops.ErrUnsupported{Op: "ApplyReadyUpdate", Backend: "IssueSQLRepository"}
+	}
+	return repo.AdmitReadyUpdate, nil
+}
+
 // SelectiveCloseFunc is the fixed selective operation's close half. The final
 // bool routes the snapshot to the wisp plane, not a policy bypass.
 type SelectiveCloseFunc func(context.Context, string, CloseIssueParams, string, bool) (CloseIssueResult, error)

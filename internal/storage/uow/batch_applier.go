@@ -71,6 +71,16 @@ func (o *batchApplier) ApplyBatch(ctx context.Context, request publicops.ApplyBa
 	return o.applyPlan(ctx, plan)
 }
 
+var _ publicops.ReadyUpdateApplier = (*batchApplier)(nil)
+
+func (o *batchApplier) ApplyReadyUpdate(ctx context.Context, request publicops.ReadyUpdateRequest) (publicops.ApplyBatchResult, error) {
+	plan, err := storage.PlanReadyUpdate(request)
+	if err != nil {
+		return publicops.ApplyBatchResult{}, err
+	}
+	return o.applyPlan(ctx, plan)
+}
+
 var _ publicops.SelectiveCloseApplier = (*batchApplier)(nil)
 
 func (o *batchApplier) ApplySelectiveClose(ctx context.Context, request publicops.SelectiveCloseRequest) (publicops.ApplyBatchResult, error) {
@@ -92,6 +102,22 @@ func (o *batchApplier) applyPlan(ctx context.Context, plan storage.ApplyBatchPla
 				Keys:  make(map[string]string, len(plan.KeyIndex)),
 				Items: make([]publicops.ItemResult, len(plan.Items)),
 			},
+		}
+		if plan.ReadyUpdate != nil {
+			capability, ok := uw.IssueUseCase().(domain.ReadyUpdateUseCase)
+			if !ok {
+				return publicops.ApplyBatchResult{}, "", &publicops.ErrUnsupported{Op: "ApplyReadyUpdate", Backend: "IssueUseCase"}
+			}
+			admit, err := capability.ReadyUpdate()
+			if err != nil {
+				return publicops.ApplyBatchResult{}, "", err
+			}
+			if admit == nil {
+				return publicops.ApplyBatchResult{}, "", &publicops.ErrUnsupported{Op: "ApplyReadyUpdate", Backend: "IssueUseCase"}
+			}
+			if err = admit(ctx, *plan.ReadyUpdate); err != nil {
+				return publicops.ApplyBatchResult{}, "", err
+			}
 		}
 		if plan.AllowOpenChildren {
 			capability, ok := uw.IssueUseCase().(domain.SelectiveCloseUseCase)

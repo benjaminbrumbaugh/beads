@@ -1117,6 +1117,16 @@ func (u *recordingIssueUC) CloseIssue(ctx context.Context, id string, params dom
 	return res, err
 }
 
+// ReadyUpdate forwards admission only; the existing ApplyUpdate recorder
+// buffers the actual update notification until this unit of work commits.
+func (u *recordingIssueUC) ReadyUpdate() (domain.ReadyUpdateFunc, error) {
+	capability, ok := u.IssueUseCase.(domain.ReadyUpdateUseCase)
+	if !ok {
+		return nil, &publicops.ErrUnsupported{Op: "ApplyReadyUpdate", Backend: "IssueUseCase"}
+	}
+	return capability.ReadyUpdate()
+}
+
 // SelectiveClose preserves optional support and buffers its close notification
 // through the same post-commit recorder as the old close verbs.
 func (u *recordingIssueUC) SelectiveClose() (domain.SelectiveCloseFunc, error) {

@@ -148,6 +148,9 @@ func AddLabelInTx(ctx context.Context, tx DBTX, labelTable, eventTable, issueID,
 			eventTable = et
 		}
 	}
+	if err := CoordinateBlockedTargetsInTx(ctx, tx, []string{issueID}, nil); err != nil {
+		return err
+	}
 	//nolint:gosec // G201: labelTable is from WispTableRouting ("labels" or "wisp_labels")
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`INSERT IGNORE INTO %s (issue_id, label) VALUES (?, ?)`, labelTable), issueID, label); err != nil {
 		return fmt.Errorf("add label: %w", err)
@@ -181,6 +184,9 @@ func RemoveLabelInTx(ctx context.Context, tx DBTX, labelTable, eventTable, issue
 		if eventTable == "" {
 			eventTable = et
 		}
+	}
+	if err := CoordinateBlockedTargetsInTx(ctx, tx, []string{issueID}, nil); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE issue_id = ? AND label = ?`, labelTable), issueID, label); err != nil {
 		return fmt.Errorf("remove label: %w", err)

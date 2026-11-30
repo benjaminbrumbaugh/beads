@@ -28,6 +28,15 @@ type instrumentedBatchApplier struct {
 	inner   issueops.BatchApplier
 }
 
+var _ issueops.ReadyUpdateApplier = (*instrumentedBatchApplier)(nil)
+
+func (o *instrumentedBatchApplier) ApplyReadyUpdate(ctx context.Context, request issueops.ReadyUpdateRequest) (result issueops.ApplyBatchResult, err error) {
+	ctx, span, started := o.storage.op(ctx, "BatchApplier.ApplyReadyUpdate")
+	result, err = issueops.ApplyReadyUpdate(ctx, o.inner, request)
+	o.storage.done(ctx, span, started, err)
+	return result, err
+}
+
 var _ issueops.SelectiveCloseApplier = (*instrumentedBatchApplier)(nil)
 
 func (o *instrumentedBatchApplier) ApplySelectiveClose(ctx context.Context, request issueops.SelectiveCloseRequest) (result issueops.ApplyBatchResult, err error) {

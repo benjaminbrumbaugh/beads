@@ -53,6 +53,16 @@ func (o *batchApplier) ApplyBatch(ctx context.Context, request issueops.ApplyBat
 	return o.applyPlan(ctx, plan)
 }
 
+var _ issueops.ReadyUpdateApplier = (*batchApplier)(nil)
+
+func (o *batchApplier) ApplyReadyUpdate(ctx context.Context, request issueops.ReadyUpdateRequest) (issueops.ApplyBatchResult, error) {
+	plan, err := storage.PlanReadyUpdate(request)
+	if err != nil {
+		return issueops.ApplyBatchResult{}, err
+	}
+	return o.applyPlan(ctx, plan)
+}
+
 var _ issueops.SelectiveCloseApplier = (*batchApplier)(nil)
 
 func (o *batchApplier) ApplySelectiveClose(ctx context.Context, request issueops.SelectiveCloseRequest) (issueops.ApplyBatchResult, error) {

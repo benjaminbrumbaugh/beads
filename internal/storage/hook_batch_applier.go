@@ -65,6 +65,17 @@ func (o *hookBatchApplier) ApplyBatch(ctx context.Context, request issueops.Appl
 	return result, nil
 }
 
+var _ issueops.ReadyUpdateApplier = (*hookBatchApplier)(nil)
+
+func (o *hookBatchApplier) ApplyReadyUpdate(ctx context.Context, request issueops.ReadyUpdateRequest) (issueops.ApplyBatchResult, error) {
+	result, err := issueops.ApplyReadyUpdate(ctx, o.inner, request)
+	if err != nil {
+		return result, err
+	}
+	o.complete(ctx, result)
+	return result, nil
+}
+
 var _ issueops.SelectiveCloseApplier = (*hookBatchApplier)(nil)
 
 func (o *hookBatchApplier) ApplySelectiveClose(ctx context.Context, request issueops.SelectiveCloseRequest) (issueops.ApplyBatchResult, error) {

@@ -1117,6 +1117,33 @@ func (u *recordingIssueUC) CloseIssue(ctx context.Context, id string, params dom
 	return res, err
 }
 
+// SelectiveClose preserves optional support and buffers its close notification
+// through the same post-commit recorder as the old close verbs.
+func (u *recordingIssueUC) SelectiveClose() (domain.SelectiveCloseFunc, error) {
+	capability, ok := u.IssueUseCase.(domain.SelectiveCloseUseCase)
+	if !ok {
+		return nil, &publicops.ErrUnsupported{Op: "ApplySelectiveClose", Backend: "IssueUseCase"}
+	}
+	close, err := capability.SelectiveClose()
+	if err != nil {
+		return nil, err
+	}
+	if close == nil {
+		return nil, &publicops.ErrUnsupported{Op: "ApplySelectiveClose", Backend: "IssueUseCase"}
+	}
+	return func(ctx context.Context, id string, params domain.CloseIssueParams, actor string, useWisp bool) (domain.CloseIssueResult, error) {
+		res, err := close(ctx, id, params, actor, useWisp)
+		if err == nil {
+			if useWisp {
+				u.rec.record(opClose, u.snap.wisp(ctx, id))
+			} else {
+				u.rec.record(opClose, u.snap.issue(ctx, id))
+			}
+		}
+		return res, err
+	}, nil
+}
+
 func (u *recordingIssueUC) CloseIssueChecked(ctx context.Context, id string, params domain.CloseIssueParams, actor string, force bool) (domain.CloseIssueResult, error) {
 	res, err := u.IssueUseCase.CloseIssueChecked(ctx, id, params, actor, force)
 	if err == nil {

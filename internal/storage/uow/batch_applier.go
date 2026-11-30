@@ -68,6 +68,20 @@ func (o *batchApplier) ApplyBatch(ctx context.Context, request publicops.ApplyBa
 	if err != nil {
 		return publicops.ApplyBatchResult{}, err
 	}
+	return o.applyPlan(ctx, plan)
+}
+
+var _ publicops.SelectiveCloseApplier = (*batchApplier)(nil)
+
+func (o *batchApplier) ApplySelectiveClose(ctx context.Context, request publicops.SelectiveCloseRequest) (publicops.ApplyBatchResult, error) {
+	plan, err := storage.PlanSelectiveClose(request)
+	if err != nil {
+		return publicops.ApplyBatchResult{}, err
+	}
+	return o.applyPlan(ctx, plan)
+}
+
+func (o *batchApplier) applyPlan(ctx context.Context, plan storage.ApplyBatchPlan) (publicops.ApplyBatchResult, error) {
 	return RunTxResult(ctx, o.provider, func(ctx context.Context, uw UnitOfWork) (publicops.ApplyBatchResult, string, error) {
 		run := &uowApplyRun{
 			plan:   plan,
@@ -78,6 +92,20 @@ func (o *batchApplier) ApplyBatch(ctx context.Context, request publicops.ApplyBa
 				Keys:  make(map[string]string, len(plan.KeyIndex)),
 				Items: make([]publicops.ItemResult, len(plan.Items)),
 			},
+		}
+		if plan.AllowOpenChildren {
+			capability, ok := uw.IssueUseCase().(domain.SelectiveCloseUseCase)
+			if !ok {
+				return publicops.ApplyBatchResult{}, "", &publicops.ErrUnsupported{Op: "ApplySelectiveClose", Backend: "IssueUseCase"}
+			}
+			var err error
+			run.selectiveClose, err = capability.SelectiveClose()
+			if err != nil {
+				return publicops.ApplyBatchResult{}, "", err
+			}
+			if run.selectiveClose == nil {
+				return publicops.ApplyBatchResult{}, "", &publicops.ErrUnsupported{Op: "ApplySelectiveClose", Backend: "IssueUseCase"}
+			}
 		}
 		if err := run.apply(ctx); err != nil {
 			return publicops.ApplyBatchResult{}, "", err
@@ -91,12 +119,13 @@ func (o *batchApplier) ApplyBatch(ctx context.Context, request publicops.ApplyBa
 // the ids the keys bound to, the plane each created row landed on, the edges
 // added, and the outcomes.
 type uowApplyRun struct {
-	plan   storage.ApplyBatchPlan
-	uw     UnitOfWork
-	keys   map[string]string
-	planes map[string]bool
-	edges  []uowAppliedEdge
-	result publicops.ApplyBatchResult
+	selectiveClose domain.SelectiveCloseFunc
+	plan           storage.ApplyBatchPlan
+	uw             UnitOfWork
+	keys           map[string]string
+	planes         map[string]bool
+	edges          []uowAppliedEdge
+	result         publicops.ApplyBatchResult
 	// write records whether this unit of work has anything to commit, on the
 	// same terms the store bodies record it: a create and an edge always write,
 	// an update and a close write when they changed something. It carries no
@@ -332,7 +361,9 @@ func (r *uowApplyRun) applyClose(ctx context.Context, index int, item *publicops
 	// shared close verbs announce every success, and a batch item must announce
 	// only what it actually persisted (ga-2yaqp.1).
 	mark := markBatchNotifications(r.uw)
-	if useWisp {
+	if r.selectiveClose != nil {
+		closed, err = r.selectiveClose(ctx, id, params, r.plan.Actor, useWisp)
+	} else if useWisp {
 		closed, err = r.uw.IssueUseCase().CloseWispChecked(ctx, id, params, r.plan.Actor, item.Force)
 	} else {
 		closed, err = r.uw.IssueUseCase().CloseIssueChecked(ctx, id, params, r.plan.Actor, item.Force)

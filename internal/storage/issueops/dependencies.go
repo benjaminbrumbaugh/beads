@@ -254,6 +254,11 @@ func addDependencyInTx(ctx context.Context, tx *sql.Tx, dep *types.Dependency, a
 		kind = ClassifyDepTarget(ctx, tx, dep, opts.IsCrossPrefix)
 	}
 	targetCol := kind.Column()
+	if dep.Type == types.DepBlocks || dep.Type == types.DepConditionalBlocks || dep.Type == types.DepWaitsFor {
+		if err := touchDependencyCoordinationInTx(ctx, tx, dep.IssueID); err != nil {
+			return false, err
+		}
+	}
 
 	// Check for existing dependency between the same pair. Use the resolved
 	// target expression defensively so stale/reclassified rows in another typed

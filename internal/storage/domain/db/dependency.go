@@ -105,6 +105,11 @@ func (r *dependencySQLRepositoryImpl) Insert(ctx context.Context, dep *types.Dep
 		}
 	}
 	table := pickDepTable(opts.UseWispsTable)
+	if dep.Type == types.DepBlocks || dep.Type == types.DepConditionalBlocks || dep.Type == types.DepWaitsFor {
+		if err := issueops.CoordinateBlockedTargetsInTx(ctx, r.runner, []string{dep.IssueID}, nil); err != nil {
+			return err
+		}
+	}
 
 	var existingType string
 	err := r.runner.QueryRowContext(ctx,
